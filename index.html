@@ -37,7 +37,7 @@
   .logo { font-family:"Fredoka",sans-serif; font-size:84px; font-weight:700; color:#fff; line-height:1; margin:10px 0;
           text-shadow:0 5px 0 #7c3aed, 0 10px 18px rgba(38,33,92,.35); letter-spacing:1px; }
   .logo .s { color:var(--gold); }
-  .mascot { font-size:150px; animation:bounce 1.8s ease-in-out infinite; filter:drop-shadow(0 10px 8px rgba(0,0,0,.15)); }
+
   @keyframes bounce { 0%,100%{transform:translateY(0) rotate(-4deg)} 50%{transform:translateY(-22px) rotate(4deg)} }
   .bubble { background:#fff; border-radius:28px; padding:16px 28px; font-size:28px; margin:10px 0 26px; position:relative; box-shadow:0 6px 0 rgba(0,0,0,.08); }
   .go { font-family:"Fredoka",sans-serif; font-size:40px; font-weight:700; border:none; border-radius:999px; padding:22px 60px; cursor:pointer;
@@ -89,7 +89,7 @@
   .buddy { width:170px; animation:bounce 1.8s ease-in-out infinite; filter:drop-shadow(0 8px 6px rgba(0,0,0,.15)); }
   .minikid { width:64px; flex:none; }
   .donecrew { display:flex; align-items:flex-end; justify-content:center; gap:8px; }
-  .donecrew .trophy { font-size:110px; animation:bounce 1.6s ease-in-out infinite; }
+  .donecrew .trophy { font-size:110px; }
   /* kid animations */
   .kid svg .wavearm, .buddy svg .wavearm, .minikid svg .wavearm, .lessonbuddy svg .wavearm { transform-origin:136px 178px; animation:wave 1.4s ease-in-out infinite; }
   @keyframes wave { 0%,100%{transform:rotate(0)} 25%{transform:rotate(-14deg)} 75%{transform:rotate(10deg)} }
@@ -149,7 +149,8 @@
 
   /* ready + done */
   .done { text-align:center; padding:30px 10px; flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; }
-  .done .star { font-size:150px; animation:bounce 1.6s ease-in-out infinite; }
+  .done .star { font-size:150px; }
+  .helpkid .face { height:230px; }
   .skillcard { background:#fff; border-radius:28px; padding:20px 34px; font-size:30px; margin:8px 0 28px; box-shadow:0 6px 0 rgba(0,0,0,.08); }
   .skillcard .i { font-size:64px; display:block; }
   .confetti { position:fixed; top:-20px; width:12px; height:18px; z-index:4; pointer-events:none; animation:fall linear forwards; border-radius:3px; }
@@ -190,7 +191,7 @@
 
   <!-- Not set up -->
   <section id="s-nosetup" class="hidden done">
-    <div class="star">🙋</div>
+    <div class="helpkid buddy"></div>
     <h1>This computer is not set up yet.</h1>
     <div class="sub">Ask your teacher to open the station setup link.</div>
   </section>
@@ -278,7 +279,7 @@
 
   <!-- Error -->
   <section id="s-error" class="hidden done">
-    <div class="star">🙋</div>
+    <div class="helpkid buddy"></div>
     <h1>Raise your hand for help.</h1>
     <div class="sub" id="err-text"></div>
     <button class="btn play" onclick="location.reload()">Try again</button>
@@ -438,12 +439,46 @@ function kidSVG(k, pose) {
   if (params.get('key')) store('rr_key', params.get('key'));
   var API = store('rr_api') || '', KEY = store('rr_key') || '';
 
+  // ---------- connection to the Google Sheet ----------
+  // The school's Google settings only allow signed in school accounts, so the page opens
+  // the Sheet's web app invisibly in the background (the "bridge") and passes messages to it.
+  var bridgeWin = null, bridgeReady = null, waiting = {}, nextId = 1, bridgePopup = null;
+  window.addEventListener('message', function (ev) {
+    var m = ev.data; if (!m || typeof m !== 'object') return;
+    if (m.rr === 0 && m.ready) { bridgeWin = ev.source; if (bridgeReady) { bridgeReady.resolve(); } return; }
+    if (m.rr === 2 && waiting[m.id]) { var w = waiting[m.id]; delete waiting[m.id]; clearTimeout(w.t); w.done(m.res); }
+  });
+  function sep(u) { return u.indexOf('?') >= 0 ? '&' : '?'; }
+  function connect() {
+    if (bridgeReady) return bridgeReady.p;
+    var res, rej, p = new Promise(function (a, b) { res = a; rej = b; });
+    bridgeReady = { p: p, resolve: function () { clearTimeout(timer); res(); } };
+    var f = document.createElement('iframe');
+    f.src = API + sep(API) + 'page=bridge'; f.title = 'connection'; f.style.cssText = 'position:fixed;width:1px;height:1px;left:-10px;top:-10px;border:0;opacity:0';
+    document.body.appendChild(f);
+    var timer = setTimeout(function () { bridgeReady = null; f.remove(); rej(new Error('NOCONNECT')); }, 15000);
+    return p;
+  }
+  // If the background connection is blocked, a teacher can open it as a small window instead.
+  function connectWithWindow() {
+    var res, p = new Promise(function (a) { res = a; });
+    bridgeReady = { p: p, resolve: function () { res(); } };
+    bridgePopup = window.open(API + sep(API) + 'page=bridge', 'soundstars_bridge', 'width=360,height=240');
+    setTimeout(function () { window.focus(); }, 1500);
+    return p;
+  }
   function call(action, extra) {
     var body = Object.assign({ action: action, key: KEY }, extra || {});
-    // text/plain keeps this a "simple" request, which Apps Script accepts from another site
-    return fetch(API, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' })
-      .then(function (r) { return r.json(); })
-      .then(function (j) { if (!j.ok) throw new Error(j.error || 'Something went wrong'); return j.data; });
+    return connect().then(function () {
+      return new Promise(function (resolve, reject) {
+        var id = 'm' + (nextId++);
+        waiting[id] = { done: function (r) { if (r && r.ok) resolve(r.data); else reject(new Error((r && r.error) || 'Something went wrong')); },
+                        t: setTimeout(function () { delete waiting[id]; reject(new Error('The connection is slow. Try again.')); }, 60000) };
+        bridgeWin.postMessage({ rr: 1, id: id, req: body }, '*');
+      });
+    }, function () {
+      throw new Error('This Chromebook could not connect. Make sure it is signed into a Baltimore City Schools Google account, then ask your teacher.');
+    });
   }
 
   var state = { teacher:'', student:null, picture:'', lesson:null, index:0, recorder:null, chunks:[], blob:null, mime:'',
@@ -457,7 +492,8 @@ function kidSVG(k, pose) {
       if ((s === 's-lesson' || s === 's-intro') && s === id) el.style.display = 'flex';
     });
   }
-  function fail(e) { document.getElementById('err-text').textContent = (e && e.message) ? e.message : String(e || ''); show('s-error'); }
+  function fillHelpKids() { try { document.querySelectorAll('.helpkid').forEach(function (h) { if (!h.innerHTML) h.innerHTML = kidArt(KIDS[Math.floor(Math.random() * KIDS.length)], 'wave'); }); } catch (e) {} }
+  function fail(e) { fillHelpKids(); document.getElementById('err-text').textContent = (e && e.message) ? e.message : String(e || ''); show('s-error'); }
   function el(tag, cls, text) { var x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; }
 
   // ---------- voice ----------
@@ -584,12 +620,13 @@ function kidSVG(k, pose) {
   function pickKids(n) { var a = KIDS.slice().sort(function () { return Math.random() - .5; }); return a.slice(0, n); }
   var buddy = KIDS[0];
   function start() {
-    if (!API || !KEY) { show('s-nosetup'); return; }
+    if (!API || !KEY) { fillHelpKids(); show('s-nosetup'); return; }
     var crew = document.getElementById('crew'); crew.innerHTML = '';
     pickKids(4).forEach(function (k) { var d = el('div','kid'); d.innerHTML = kidArt(k, 'wave'); crew.appendChild(d); });
     show('s-welcome');
   }
   function welcomeGo() {
+    if (store('rr_mode') === 'window' && !bridgeWin) connectWithWindow();
     speak('Welcome to Sound Stars! Let\'s practice our sounds!');
     show('s-teacher');
     call('start').then(function (d) {
@@ -606,7 +643,18 @@ function kidSVG(k, pose) {
     if (!API || !KEY) document.getElementById('setup-conn').innerHTML = '<span class="bad">This link is missing its station key. Use the link from the Sheet (Sound Stars menu, Show my links).</span>';
     else call('start').then(function (d) {
       document.getElementById('setup-conn').innerHTML = '<span class="ok">✓ Connected to Sound Stars (' + d.teachers.length + ' teacher' + (d.teachers.length === 1 ? '' : 's') + ').</span>';
-    }).catch(function (e) { document.getElementById('setup-conn').innerHTML = '<span class="bad">Not connected: ' + e.message + '</span>'; });
+    }).catch(function (e) {
+      var c = document.getElementById('setup-conn');
+      c.innerHTML = '<span class="bad">Not connected yet.</span> Check that this Chromebook is signed into a Baltimore City Schools Google account. ' +
+        'Then try <button id="try-window">Connect with a small window</button> (a small Google window opens; leave it open behind this page).';
+      document.getElementById('try-window').onclick = function () {
+        connectWithWindow();
+        call('start').then(function (d) {
+          c.innerHTML = '<span class="ok">✓ Connected using a small window.</span> Leave that small window open while students work.';
+          store('rr_mode', 'window');
+        }).catch(function (e2) { c.innerHTML = '<span class="bad">Still not connected: ' + e2.message + '</span>'; });
+      };
+    });
   } else start();
 
   function pickTeacher(t) {
