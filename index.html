@@ -176,7 +176,12 @@
   <!-- Teacher setup (opened once per Chromebook with the setup link) -->
   <section id="s-setup" class="hidden setup">
     <h1>🛠 Station setup (teacher)</h1>
-    <p id="setup-conn">Checking the connection...</p>
+    <div id="setup-link" style="background:#f5f3ff;border-radius:12px;padding:14px;margin-bottom:12px">
+      <b>Step 1.</b> Paste your Sound Stars Google link (the Web app URL that ends in <b>/exec</b>), then click Connect.<br>
+      <input id="api-box" style="width:100%;font:inherit;padding:8px;margin:8px 0;border:1px solid #ccc;border-radius:8px" placeholder="https://script.google.com/.../exec">
+      <button onclick="saveLink()">Connect</button>
+    </div>
+    <p id="setup-conn">Not connected yet.</p>
     <p id="setup-mic">Microphone: <button onclick="testMic()">Test microphone</button> <span id="mic-res"></span></p>
     <h2 style="font-size:20px">Pick the clearest voice</h2>
     <p>Tap <b>Try</b> to hear each voice say "cat, ship, Look at the picture." Pick the one that is easiest to understand. Voices with "Google" or "Natural" in the name are usually clearest.</p>
@@ -184,7 +189,7 @@
     <h2 style="font-size:20px;margin-top:24px">Record your voice for the examples (do this once)</h2>
     <p>Each lesson starts with directions and a worked example. Record yourself saying just the sounds, then the word if it is a "read the whole word" lesson.
     Example for PSF: <b>/k/ /a/ /t/</b>. For NWF Whole Words: <b>/s/ /i/ /m/ ... sim</b>. You only need to do this on one Chromebook.</p>
-    <div id="examples"><i>Loading...</i></div>
+    <div id="examples"><i>Connect in Step 1 first.</i></div>
     <button class="save" onclick="finishSetup()">Save and start</button>
     <p style="color:#5b6680">After you save, bookmark this page for students. You only do this once on each Chromebook.</p>
   </section>
@@ -199,7 +204,7 @@
   <!-- Welcome -->
   <section id="s-welcome" class="hidden welcome">
     <div class="crew" id="crew"></div>
-    <div class="logo"><span class="s">⭐</span> Sound Stars <span class="s">⭐</span></div>
+    <div class="logo" id="logo"><span class="s">⭐</span> Sound Stars <span class="s">⭐</span></div>
     <div class="bubble">Hi, reader! Ready to blast off? 🌟</div>
     <button class="go" onclick="welcomeGo()">Let's go! ➡</button>
   </section>
@@ -600,7 +605,34 @@ function kidSVG(k, pose) {
     }).catch(function (e) { box.textContent = 'Could not load the examples: ' + e.message; });
   }
 
+  function saveLink() {
+    var v = document.getElementById('api-box').value.trim();
+    if (!/^https:\/\/script\.google\.com\/.+\/exec/.test(v)) { document.getElementById('setup-conn').innerHTML = '<span class="bad">That does not look like the right link. It should start with https://script.google.com and end with /exec.</span>'; return; }
+    store('rr_api', v); API = v; bridgeReady = null; bridgeWin = null;
+    checkConnection();
+  }
+  function checkConnection() {
+    var c = document.getElementById('setup-conn'); c.textContent = 'Connecting...';
+    document.getElementById('api-box').value = API;
+    call('start').then(function (d) {
+      c.innerHTML = '<span class="ok">✓ Connected to Sound Stars (' + d.teachers.length + ' teacher' + (d.teachers.length === 1 ? '' : 's') + ').</span>';
+      drawExamples();
+    }).catch(function (e) {
+      c.innerHTML = '<span class="bad">Not connected yet.</span> Check that this Chromebook is signed into a Baltimore City Schools Google account. ' +
+        'Then try <button id="try-window">Connect with a small window</button> (a small Google window opens; leave it open behind this page).';
+      document.getElementById('try-window').onclick = function () {
+        connectWithWindow();
+        call('start').then(function () {
+          c.innerHTML = '<span class="ok">✓ Connected using a small window.</span> Leave that small window open while students work.';
+          store('rr_mode', 'window'); drawExamples();
+        }).catch(function (e2) { c.innerHTML = '<span class="bad">Still not connected: ' + e2.message + '</span>'; });
+      };
+    });
+  }
+  function openSetup() { show('s-setup'); drawVoices(); if (API) checkConnection(); }
+
   function finishSetup() {
+    if (!API) { document.getElementById('setup-conn').innerHTML = '<span class="bad">Paste your Google link and click Connect first.</span>'; return; }
     if (voice) store('rr_voice', voice.name);
     history.replaceState(null, '', location.pathname); // hide the key from the address bar
     start();
@@ -620,11 +652,14 @@ function kidSVG(k, pose) {
   function pickKids(n) { var a = KIDS.slice().sort(function () { return Math.random() - .5; }); return a.slice(0, n); }
   var buddy = KIDS[0];
   function start() {
-    if (!API || !KEY) { fillHelpKids(); show('s-nosetup'); return; }
+    if (!API) { openSetup(); return; }
     var crew = document.getElementById('crew'); crew.innerHTML = '';
     pickKids(4).forEach(function (k) { var d = el('div','kid'); d.innerHTML = kidArt(k, 'wave'); crew.appendChild(d); });
     show('s-welcome');
   }
+  (function () { var t0 = null, lg = document.getElementById('logo');
+    lg.addEventListener('pointerdown', function () { t0 = setTimeout(openSetup, 3000); });
+    ['pointerup','pointerleave'].forEach(function (ev) { lg.addEventListener(ev, function () { clearTimeout(t0); }); }); })();
   function welcomeGo() {
     if (store('rr_mode') === 'window' && !bridgeWin) connectWithWindow();
     speak('Welcome to Sound Stars! Let\'s practice our sounds!');
@@ -638,24 +673,7 @@ function kidSVG(k, pose) {
     }).catch(fail);
   }
 
-  if (params.get('setup')) {
-    show('s-setup'); drawVoices(); if (API && KEY) drawExamples();
-    if (!API || !KEY) document.getElementById('setup-conn').innerHTML = '<span class="bad">This link is missing its station key. Use the link from the Sheet (Sound Stars menu, Show my links).</span>';
-    else call('start').then(function (d) {
-      document.getElementById('setup-conn').innerHTML = '<span class="ok">✓ Connected to Sound Stars (' + d.teachers.length + ' teacher' + (d.teachers.length === 1 ? '' : 's') + ').</span>';
-    }).catch(function (e) {
-      var c = document.getElementById('setup-conn');
-      c.innerHTML = '<span class="bad">Not connected yet.</span> Check that this Chromebook is signed into a Baltimore City Schools Google account. ' +
-        'Then try <button id="try-window">Connect with a small window</button> (a small Google window opens; leave it open behind this page).';
-      document.getElementById('try-window').onclick = function () {
-        connectWithWindow();
-        call('start').then(function (d) {
-          c.innerHTML = '<span class="ok">✓ Connected using a small window.</span> Leave that small window open while students work.';
-          store('rr_mode', 'window');
-        }).catch(function (e2) { c.innerHTML = '<span class="bad">Still not connected: ' + e2.message + '</span>'; });
-      };
-    });
-  } else start();
+  if (params.get('setup') || !API) openSetup(); else start();
 
   function pickTeacher(t) {
     state.teacher = t;
